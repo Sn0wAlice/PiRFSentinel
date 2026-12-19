@@ -109,7 +109,8 @@ fn decode_location(b: &[u8], off: usize, info: Info) -> Info {
     let flags = b[off + 1];
     let speed_enc = b[off + 3] as f64;
     let raw: &[u8; MESSAGE_SIZE] = b[off..off + MESSAGE_SIZE].try_into().unwrap();
-    let v_speed = remoteid::Location::decode(raw).ok().and_then(|l| l.speed_vertical);
+    // Valid range is ±62 m/s (ASTM F3411); anything else is malformed or spoofed, so treat it as unknown.
+    let v_speed = remoteid::Location::decode(raw).ok().and_then(|l| l.speed_vertical).filter(|v| v.abs() <= 62.0);
     let (lat, lon) = (i32le(b, off + 5), i32le(b, off + 9));
     let direction = b[off + 2] as i32 + if (flags >> 1) & 1 == 1 { 180 } else { 0 };
     let speed = match (b[off + 3], flags & 1) {
@@ -208,5 +209,11 @@ mod tests {
         assert_eq!(decode_ble(&loc, None).unwrap().vertical_speed_ms, Some(31.5));
         loc[6] = (-4i8) as u8;
         assert_eq!(decode_ble(&loc, None).unwrap().vertical_speed_ms, Some(-2.0));
+        loc[6] = (-124i8) as u8; // -62 m/s, the lower bound
+        assert_eq!(decode_ble(&loc, None).unwrap().vertical_speed_ms, Some(-62.0));
+        for out_of_range in [125u8, 127, (-125i8) as u8, (-128i8) as u8] {
+            loc[6] = out_of_range;
+            assert_eq!(decode_ble(&loc, None).unwrap().vertical_speed_ms, None);
+        }
     }
 }
